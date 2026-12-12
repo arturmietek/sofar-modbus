@@ -779,7 +779,9 @@ async def test_iv_curve_scan(
     events: list[WriteEvent] = []
     mock_modbus_unit.on_write(events.append)
     await hybrid.async_start_iv_curve_scan()
-    assert [(e.address, e.values) for e in events] == [(0x1027, [1])]
+    assert [(e.address, e.function_code, e.values) for e in events] == [
+        (0x1027, 0x10, [1])
+    ]
 
 
 # --- the BTS battery tower -------------------------------------------
