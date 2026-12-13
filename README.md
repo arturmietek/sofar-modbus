@@ -475,9 +475,12 @@ cannot outgrow its interval. Registers a model has never served are exempt,
 since chasing an absent block would widen the gap forever.
 
 **The pause after the link opens.** Some devices are not ready to answer the
-moment the socket is. Two opening requests that go unanswered earn a quarter
-second, then half, then one, then two. This one is never given back: it costs a
-single wait per connect, and a device that needed it still does.
+moment the socket is. An opening request counts against the link only when it
+goes unanswered and the very next request on the same link is answered, so a
+sleeping inverter, a link that cannot open, or an exception reply teaches
+nothing. Two such opens earn a quarter second, then half, then one, then two.
+This one is never given back: it costs a single wait per connect, and a device
+that needed it still does.
 
 `inverter.link_tuning` is what it asks of the link, which is worth putting in
 a diagnostics download.

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from statistics import median
 from typing import TYPE_CHECKING
 
-from modbus_connection import ModbusError
+from modbus_connection import ModbusError, ModbusExceptionError, ModbusTimeoutError
 
 if TYPE_CHECKING:
     from modbus_connection import ModbusUnit
@@ -44,6 +44,7 @@ class TimedUnit:
         self.reads = 0
         self.opens = 0
         self.failed_opens = 0
+        self._unanswered_open = False
 
     @property
     def stats(self) -> LinkStats:
@@ -65,19 +66,34 @@ class TimedUnit:
     async def _timed[T](self, request: Awaitable[T]) -> T:
         """Await one request, recording how long it took and how it ended.
 
-        One made while the link is down opens it, and pays for that.
+        An open is bad only if the device answers right after it.
         """
         opening = not self._unit.connected
-        self.opens += opening
+        if opening and self._unanswered_open:
+            self._count_open(bad=False)
+        judging = self._unanswered_open and not opening
+        self._unanswered_open = False
         started = time.monotonic()
         try:
             answer = await request
         except ModbusError as err:
-            self.failed_opens += opening
             self._samples.append((time.monotonic() - started, type(err).__name__))
+            if judging:
+                self._count_open(bad=isinstance(err, ModbusExceptionError))
+            elif opening and isinstance(err, ModbusTimeoutError) and self.connected:
+                self._unanswered_open = True
+            elif opening:
+                self._count_open(bad=False)
             raise
         self._samples.append((time.monotonic() - started, None))
+        if judging or opening:
+            self._count_open(bad=judging)
         return answer
+
+    def _count_open(self, *, bad: bool) -> None:
+        """Count an open once the request after it has judged it."""
+        self.opens += 1
+        self.failed_opens += bad
 
     @property
     def connected(self) -> bool:

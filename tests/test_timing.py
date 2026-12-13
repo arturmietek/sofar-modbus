@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from modbus_connection import (
+    IllegalDataAddressError,
     ModbusDesyncError,
     ModbusError,
     ModbusTimeoutError,
@@ -381,26 +382,119 @@ async def test_a_request_that_opens_the_link_is_marked_as_one(
     assert (timed.opens, timed.failed_opens) == (1, 0)
 
 
-async def test_an_opening_request_that_goes_unanswered_is_counted(
+async def _open_too_soon(inverter: SofarInverter, unit: MockModbusUnit) -> None:
+    """Open the link with a request the device answers only once it is ready."""
+    await unit.disconnect()
+    unit.fail_read(0x0404, ModbusTimeoutError("not ready yet"))
+    with pytest.raises(ModbusTimeoutError):
+        await inverter.state.async_update()
+    unit.fail_read(0x0404, None)
+    await inverter.state.async_update()
+
+
+async def test_an_open_the_device_answers_right_after_is_counted(
     mock_modbus_unit: MockModbusUnit,
 ) -> None:
+    mock_modbus_unit.holding[0x0404] = 2
     mock_modbus_unit.fail_read(0x0404, ModbusTimeoutError("not ready yet"))
     timed = TimedUnit(mock_modbus_unit)
     with pytest.raises(ModbusTimeoutError):
         await timed.read_holding_registers(0x0404, 1)
+    mock_modbus_unit.fail_read(0x0404, None)
+    await timed.read_holding_registers(0x0404, 1)
 
     assert (timed.opens, timed.failed_opens) == (1, 1)
 
 
-async def test_a_device_that_answers_no_opening_request_earns_a_pause(
+async def test_an_open_followed_by_a_reopen_is_not_counted(
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """The recycled link was never answered on, so it says nothing."""
+    mock_modbus_unit.holding[0x0404] = 2
+    mock_modbus_unit.fail_read(0x0404, ModbusTimeoutError("asleep"))
+    timed = TimedUnit(mock_modbus_unit)
+    with pytest.raises(ModbusTimeoutError):
+        await timed.read_holding_registers(0x0404, 1)
+    await mock_modbus_unit.disconnect()
+    mock_modbus_unit.fail_read(0x0404, None)
+    await timed.read_holding_registers(0x0404, 1)
+
+    assert (timed.opens, timed.failed_opens) == (2, 0)
+
+
+async def test_only_the_request_after_an_open_judges_it(
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """Or an inverter waking on a link opened at night would count."""
+    mock_modbus_unit.holding[0x0404] = 2
+    mock_modbus_unit.fail_read(0x0404, ModbusTimeoutError("asleep"))
+    timed = TimedUnit(mock_modbus_unit)
+    for _ in range(2):
+        with pytest.raises(ModbusTimeoutError):
+            await timed.read_holding_registers(0x0404, 1)
+    mock_modbus_unit.fail_read(0x0404, None)
+    await timed.read_holding_registers(0x0404, 1)
+
+    assert (timed.opens, timed.failed_opens) == (1, 0)
+
+
+async def test_an_open_answered_with_an_exception_is_not_counted(
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """The device spoke at once, so no pause would change anything."""
+    mock_modbus_unit.holding[0x0404] = 2
+    mock_modbus_unit.fail_read(0x0404, IllegalDataAddressError())
+    timed = TimedUnit(mock_modbus_unit)
+    with pytest.raises(IllegalDataAddressError):
+        await timed.read_holding_registers(0x0404, 1)
+    mock_modbus_unit.fail_read(0x0404, None)
+    await timed.read_holding_registers(0x0404, 1)
+
+    assert (timed.opens, timed.failed_opens) == (1, 0)
+
+
+async def test_a_link_that_fails_to_open_is_not_counted(
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    mock_modbus_unit.holding[0x0404] = 2
+    timed = TimedUnit(mock_modbus_unit)
+    with (
+        patch.object(
+            mock_modbus_unit,
+            "read_holding_registers",
+            side_effect=ModbusTimeoutError("could not connect"),
+        ),
+        pytest.raises(ModbusTimeoutError),
+    ):
+        await timed.read_holding_registers(0x0404, 1)
+    await timed.read_holding_registers(0x0404, 1)
+
+    assert (timed.opens, timed.failed_opens) == (2, 0)
+
+
+async def test_a_sleeping_inverter_teaches_no_connect_delay(
+    tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
+) -> None:
+    """Silent polls with the link recycled every third, all night long."""
+    inverter, _ = tuned
+    await inverter.async_update()
+    mock_modbus_unit.fail_requests(ModbusTimeoutError("asleep"))
+    for poll in range(30):
+        with pytest.raises(ModbusError):
+            await inverter.async_update()
+        if poll % 3 == 2:
+            await mock_modbus_unit.disconnect()
+
+    assert inverter.link_tuning.connect_delay == 0.0
+    assert mock_modbus_unit.required_connect_delay is None
+
+
+async def test_a_device_that_answers_only_once_ready_earns_a_pause(
     tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
 ) -> None:
     inverter, tuner = tuned
-    mock_modbus_unit.fail_read(0x0404, ModbusTimeoutError("not ready yet"))
     for _ in range(FAILED_OPENS):
-        with pytest.raises(ModbusTimeoutError):
-            await inverter.state.async_update()
-        await mock_modbus_unit.disconnect()
+        await _open_too_soon(inverter, mock_modbus_unit)
     tuner.observe(UpdateReport({"grid"}, {}))
 
     assert tuner.tuning.connect_delay == CONNECT_DELAYS[0]
@@ -413,34 +507,29 @@ async def test_one_bad_open_among_good_ones_is_not_a_pattern(
     """A link that opens cleanly in between was never the problem."""
     inverter, tuner = tuned
 
-    async def open_and_read(answering: bool) -> None:
-        await mock_modbus_unit.disconnect()
-        failure = None if answering else ModbusTimeoutError("not ready yet")
-        mock_modbus_unit.fail_read(0x0404, failure)
-        if answering:
-            await inverter.state.async_update()
-        else:
-            with pytest.raises(ModbusTimeoutError):
-                await inverter.state.async_update()
-        tuner.observe(UpdateReport({"grid"}, {}))
-
-    await open_and_read(answering=False)
-    await open_and_read(answering=True)
-    await open_and_read(answering=False)
+    await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
+    await mock_modbus_unit.disconnect()
+    await inverter.state.async_update()
+    tuner.observe(UpdateReport({"grid"}, {}))
+    await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
 
     assert tuner.tuning.connect_delay == 0.0
 
 
-async def test_a_raised_poll_still_feeds_the_connect_delay_ladder(
+async def test_an_open_whose_poll_raised_is_judged_by_the_next(
     tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
 ) -> None:
     """The reads happened, so what they say about opening the link stands."""
     inverter, _ = tuned
-    mock_modbus_unit.fail_requests(ModbusTimeoutError("not ready yet"))
     for _ in range(FAILED_OPENS):
         await mock_modbus_unit.disconnect()
+        mock_modbus_unit.fail_requests(ModbusTimeoutError("not ready yet"))
         with pytest.raises(ModbusTimeoutError):
             await inverter.async_update_readings()
+        mock_modbus_unit.fail_requests(None)
+        await inverter.async_update_readings()
 
     assert inverter.link_tuning.connect_delay == CONNECT_DELAYS[0]
     assert mock_modbus_unit.required_connect_delay == CONNECT_DELAYS[0]
@@ -531,12 +620,9 @@ async def test_a_gap_the_budget_caps_is_logged(
 async def _fail_opens(
     inverter: SofarInverter, tuner: LinkTuner, unit: MockModbusUnit
 ) -> None:
-    """Enough unanswered opens to move the connect delay one step."""
-    unit.fail_read(0x0404, ModbusTimeoutError("not ready yet"))
+    """Enough opens that came too soon to move the connect delay one step."""
     for _ in range(FAILED_OPENS):
-        with pytest.raises(ModbusTimeoutError):
-            await inverter.state.async_update()
-        await unit.disconnect()
+        await _open_too_soon(inverter, unit)
     tuner.observe(UpdateReport({"grid"}, {}))
 
 
