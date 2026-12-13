@@ -1093,7 +1093,7 @@ class SofarInverter(Device):
 
     async def async_start_iv_curve_scan(self) -> None:
         """Ask the inverter to sweep its PV strings' I-V curves."""
-        await self.modbus_unit.write_register(_IV_CURVE_SCAN_REGISTER, 1)
+        await self.modbus_unit.write_registers(_IV_CURVE_SCAN_REGISTER, [1])
 
     async def async_write_battery_cutoffs(
         self,
