@@ -731,6 +731,7 @@
       'holding 0x0680 +4',
       'holding 0x1480 +40',
       'holding 0x1040 +4',
+      'holding 0x1100 +4',
       'holding 0x0404 +48',
       'holding 0x0434 +10',
       'holding 0x0484 +48',
@@ -840,6 +841,7 @@
       'holding 0x1104 +1',
       'holding 0x1105 +2',
       'holding 0x1110 +1',
+      'holding 0x1120 +13',
       'holding 0x1184 +9',
     ]),
     'pv strings': dict({
@@ -1158,6 +1160,11 @@
       'rtc_sync': dict({
         'sync_rtc_result @ 0x100A': <SyncRtcResult.SUCCESSFUL: 0>,
       }),
+      'self_use': dict({
+        '_battery_priority_cutoff_soc @ 0x112C': 0,
+        '_flags @ 0x112B': <SelfUseFlags: 0>,
+        '_rule @ 0x1120': 0,
+      }),
     }),
     'setup reads': list([
       'holding 0x0580 +4',
@@ -1167,6 +1174,7 @@
       'holding 0x0680 +4',
       'holding 0x1480 +40',
       'holding 0x1040 +4',
+      'holding 0x1100 +4',
       'holding 0x0404 +48',
       'holding 0x0434 +10',
       'holding 0x0484 +48',
@@ -1199,6 +1207,7 @@
       'holding 0x1104 +1',
       'holding 0x1105 +2',
       'holding 0x1110 +1',
+      'holding 0x1120 +13',
       'holding 0x1184 +9',
     ]),
     'type': <InverterType.GEN|X3|HYBRID|EPS|MPPT3|BAT_BTS: 17076737>,
@@ -1693,6 +1702,7 @@
       'holding 0x1104 +1',
       'holding 0x1105 +2',
       'holding 0x1110 +1',
+      'holding 0x1120 +13',
       'holding 0x1184 +9',
     ]),
     'pv strings': dict({
@@ -1998,6 +2008,11 @@
       'rtc_sync': dict({
         'sync_rtc_result @ 0x100A': <SyncRtcResult.SUCCESSFUL: 0>,
       }),
+      'self_use': dict({
+        '_battery_priority_cutoff_soc @ 0x112C': 0,
+        '_flags @ 0x112B': <SelfUseFlags: 0>,
+        '_rule @ 0x1120': 0,
+      }),
     }),
     'setup reads': list([
       'holding 0x0580 +4',
@@ -2007,6 +2022,7 @@
       'holding 0x0680 +4',
       'holding 0x1480 +40',
       'holding 0x1040 +4',
+      'holding 0x1100 +4',
       'holding 0x0404 +48',
       'holding 0x0434 +10',
       'holding 0x0484 +48',
@@ -2037,6 +2053,7 @@
       'holding 0x1104 +1',
       'holding 0x1105 +2',
       'holding 0x1110 +1',
+      'holding 0x1120 +13',
       'holding 0x1184 +9',
     ]),
     'type': <InverterType.GEN|X3|HYBRID|EPS|BAT_BTS: 16814593>,

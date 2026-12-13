@@ -92,6 +92,8 @@ from .settings import (
     PassiveMode,
     RemoteControl,
     RtcSync,
+    SelfUse,
+    SelfUseWriteError,
 )
 from .variants import InverterType
 
@@ -186,6 +188,8 @@ __all__ = [
     "RemoteControl",
     "RemoteSwitchOnOff",
     "RtcSync",
+    "SelfUse",
+    "SelfUseWriteError",
     "SilentError",
     "SofarComponent",
     "SofarInverter",

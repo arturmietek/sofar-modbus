@@ -86,6 +86,7 @@ def polled_components(inverter: SofarInverter) -> dict[str, Component]:
         "remote": inverter.remote,
         "active_power_control": inverter.active_power_control,
         "charger": inverter.charger,
+        "self_use": inverter.self_use,
         "passive": inverter.passive,
     }
 

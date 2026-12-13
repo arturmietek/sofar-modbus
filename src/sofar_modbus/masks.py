@@ -69,6 +69,7 @@ GATED_COMPONENTS: dict[str, int] = {
 # declares them: without one their registers may read anything.
 DECLARED_COMPONENTS: dict[str, int] = {
     "battery_charge_cutoff": 0x105B,
+    "self_use": 0x112B,
 }
 
 # Only a battery tower answers these; on anything else they time out.

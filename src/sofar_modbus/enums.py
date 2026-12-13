@@ -624,3 +624,10 @@ class PowerControlFlags(IntFlag):
 
     ACTIVE_POWER = 1 << 0
     """Apply Active_Power_Export_Limit (1106); bits 1-4 aren't written yet."""
+
+
+class SelfUseFlags(IntFlag):
+    """Self-use extras SofarCloud keeps at 0x112B, a reserved register."""
+
+    GRID_CHARGING = 1 << 0
+    BATTERY_PRIORITY = 1 << 1
