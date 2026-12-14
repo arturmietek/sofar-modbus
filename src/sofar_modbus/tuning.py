@@ -19,6 +19,9 @@ __all__ = ["LinkStats", "LinkTuning", "TimedUnit"]
 _WINDOW = 200
 """Requests kept for the statistics, roughly twenty polls of an inverter."""
 
+_SLOW_SHARE = 0.5
+"""Share of an open's wait past which a reply means a slow device."""
+
 
 @dataclass(frozen=True)
 class LinkStats:
@@ -44,7 +47,8 @@ class TimedUnit:
         self.reads = 0
         self.opens = 0
         self.failed_opens = 0
-        self._unanswered_open = False
+        self.answered_opens = 0
+        self._unanswered_open: float | None = None
 
     @property
     def stats(self) -> LinkStats:
@@ -66,28 +70,36 @@ class TimedUnit:
     async def _timed[T](self, request: Awaitable[T]) -> T:
         """Await one request, recording how long it took and how it ended.
 
-        An open is bad only if the device answers right after it.
+        An open is bad only if the next request is answered promptly.
         """
         opening = not self._unit.connected
-        if opening and self._unanswered_open:
+        if opening and self._unanswered_open is not None:
             self._count_open(bad=False)
-        judging = self._unanswered_open and not opening
-        self._unanswered_open = False
+        waited = None if opening else self._unanswered_open
+        self._unanswered_open = None
         started = time.monotonic()
         try:
             answer = await request
         except ModbusError as err:
-            self._samples.append((time.monotonic() - started, type(err).__name__))
-            if judging:
-                self._count_open(bad=isinstance(err, ModbusExceptionError))
+            elapsed = time.monotonic() - started
+            self._samples.append((elapsed, type(err).__name__))
+            if waited is not None:
+                self._count_open(
+                    bad=isinstance(err, ModbusExceptionError)
+                    and _prompt(elapsed, waited)
+                )
             elif opening and isinstance(err, ModbusTimeoutError) and self.connected:
-                self._unanswered_open = True
+                self._unanswered_open = elapsed
             elif opening:
                 self._count_open(bad=False)
             raise
-        self._samples.append((time.monotonic() - started, None))
-        if judging or opening:
-            self._count_open(bad=judging)
+        elapsed = time.monotonic() - started
+        self._samples.append((elapsed, None))
+        if waited is not None:
+            self._count_open(bad=_prompt(elapsed, waited))
+        elif opening:
+            self._count_open(bad=False)
+            self.answered_opens += 1
         return answer
 
     def _count_open(self, *, bad: bool) -> None:
@@ -194,6 +206,11 @@ class TimedUnit:
 
     async def disconnect(self) -> None:
         await self._unit.disconnect()
+
+
+def _prompt(elapsed: float, waited: float) -> bool:
+    """Whether a reply came too soon for a device that is merely slow."""
+    return elapsed <= waited * _SLOW_SHARE
 
 
 def _percentile(answered: list[float], fraction: float) -> float | None:

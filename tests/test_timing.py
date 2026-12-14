@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from unittest.mock import patch
 
 import pytest
@@ -19,8 +20,9 @@ from modbus_connection import (
 from modbus_connection.mock import MockModbusUnit
 from modbus_connection.model import UpdateReport
 
-from sofar_modbus import SofarInverter
+from sofar_modbus import SofarInverter, tuning
 from sofar_modbus._tuner import (
+    ANSWERED_OPENS,
     CONNECT_DELAYS,
     CROWDED_POLLS,
     FAILED_OPENS,
@@ -31,6 +33,44 @@ from sofar_modbus._tuner import (
 from sofar_modbus.tuning import LinkTuning, TimedUnit
 
 from .conftest import HOLDING, HYBRID_SERIAL, fail_then
+
+_TIMEOUT = 10.0
+"""Seconds a request waits before it gives up on an answer."""
+
+
+@dataclass
+class _Clock:
+    """A clock that moves only when a request takes time."""
+
+    now: float = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """Freeze the timing, so an open is judged on time a test spends."""
+    frozen = _Clock()
+    monkeypatch.setattr(tuning, "time", frozen)
+    return frozen
+
+
+def _answering_in(
+    monkeypatch: pytest.MonkeyPatch, unit: MockModbusUnit, clock: _Clock, seconds: float
+) -> None:
+    """Make every read take ``seconds`` and every timeout the full wait."""
+    read = unit.read_holding_registers
+
+    async def slow_read(address: int, count: int) -> list[int]:
+        clock.now += seconds
+        try:
+            return await read(address, count)
+        except ModbusTimeoutError:
+            clock.now += _TIMEOUT - seconds
+            raise
+
+    monkeypatch.setattr(unit, "read_holding_registers", slow_read)
 
 
 def test_an_inverter_requires_nothing_of_the_link_by_itself(
@@ -518,6 +558,91 @@ async def test_one_bad_open_among_good_ones_is_not_a_pattern(
     assert tuner.tuning.connect_delay == 0.0
 
 
+async def test_a_waking_inverter_teaches_no_connect_delay(
+    tuned: tuple[SofarInverter, LinkTuner],
+    mock_modbus_unit: MockModbusUnit,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: _Clock,
+) -> None:
+    """Its reply to the open landed just past the wait, so the open was fine."""
+    inverter, tuner = tuned
+    _answering_in(monkeypatch, mock_modbus_unit, clock, 9.6)
+    for _ in range(FAILED_OPENS * len(CONNECT_DELAYS)):
+        await _open_too_soon(inverter, mock_modbus_unit)
+        tuner.observe(UpdateReport({"grid"}, {}))
+
+    assert tuner.tuning.connect_delay == 0.0
+    assert mock_modbus_unit.required_connect_delay is None
+
+
+async def test_a_prompt_answer_after_a_slow_open_earns_a_pause(
+    tuned: tuple[SofarInverter, LinkTuner],
+    mock_modbus_unit: MockModbusUnit,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: _Clock,
+) -> None:
+    inverter, tuner = tuned
+    _answering_in(monkeypatch, mock_modbus_unit, clock, 0.2)
+    for _ in range(FAILED_OPENS):
+        await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
+
+    assert tuner.tuning.connect_delay == CONNECT_DELAYS[0]
+
+
+async def _open_cleanly(
+    inverter: SofarInverter, tuner: LinkTuner, unit: MockModbusUnit, opens: int
+) -> None:
+    """Reopen the link ``opens`` times, each open answered at once."""
+    for _ in range(opens):
+        await unit.disconnect()
+        await inverter.state.async_update()
+        tuner.observe(UpdateReport({"grid"}, {}))
+
+
+async def test_a_link_that_opens_cleanly_gets_a_shorter_pause(
+    tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
+) -> None:
+    inverter, tuner = tuned
+    for _ in range(FAILED_OPENS * 2):
+        await _open_too_soon(inverter, mock_modbus_unit)
+        tuner.observe(UpdateReport({"grid"}, {}))
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, ANSWERED_OPENS - 1)
+    assert tuner.tuning.connect_delay == CONNECT_DELAYS[1]
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, 1)
+
+    assert tuner.tuning.connect_delay == CONNECT_DELAYS[0]
+    assert mock_modbus_unit.required_connect_delay == CONNECT_DELAYS[0]
+
+
+async def test_the_last_step_back_drops_the_pause(
+    tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
+) -> None:
+    inverter, tuner = tuned
+    for _ in range(FAILED_OPENS):
+        await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, ANSWERED_OPENS * 2)
+
+    assert tuner.tuning.connect_delay == 0.0
+    assert mock_modbus_unit.required_connect_delay == 0.0
+
+
+async def test_a_bad_open_restarts_the_count_of_clean_ones(
+    tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
+) -> None:
+    inverter, tuner = tuned
+    for _ in range(FAILED_OPENS):
+        await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, ANSWERED_OPENS - 1)
+    await _open_too_soon(inverter, mock_modbus_unit)
+    tuner.observe(UpdateReport({"grid"}, {}))
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, 1)
+
+    assert tuner.tuning.connect_delay == CONNECT_DELAYS[0]
+
+
 async def test_an_open_whose_poll_raised_is_judged_by_the_next(
     tuned: tuple[SofarInverter, LinkTuner], mock_modbus_unit: MockModbusUnit
 ) -> None:
@@ -654,4 +779,19 @@ async def test_the_longest_connect_delay_is_logged_as_kept(
     assert _logged(caplog) == [
         "Not lengthening the 2.0 s connect delay (2 unanswered opens): "
         "it is the longest"
+    ]
+
+
+async def test_a_shorter_pause_is_logged(
+    tuned: tuple[SofarInverter, LinkTuner],
+    mock_modbus_unit: MockModbusUnit,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    inverter, tuner = tuned
+    await _fail_opens(inverter, tuner, mock_modbus_unit)
+    caplog.set_level(logging.DEBUG, logger="sofar_modbus")
+    await _open_cleanly(inverter, tuner, mock_modbus_unit, ANSWERED_OPENS)
+
+    assert _logged(caplog) == [
+        "Shortening the connect delay to 0.0 s after 10 opens answered at once"
     ]
