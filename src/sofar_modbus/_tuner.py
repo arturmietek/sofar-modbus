@@ -44,6 +44,9 @@ CONNECT_DELAYS = (0.25, 0.5, 1.0, 2.0)
 FAILED_OPENS = 2
 """Opening requests that went unanswered before asking for a pause."""
 
+ANSWERED_OPENS = 10
+"""Opens answered at once before trying one pause shorter."""
+
 
 class LinkTuner:
     """Hold a link to the timing its own traffic says it needs."""
@@ -62,6 +65,8 @@ class LinkTuner:
         self._opens = 0
         self._failed_opens = 0
         self._bad_opens = 0
+        self._answered_opens = 0
+        self._clean_opens = 0
 
     @property
     def tuning(self) -> LinkTuning:
@@ -158,17 +163,23 @@ class LinkTuner:
         self._unit.set_message_spacing(self._spacing)
 
     def _observe_opening(self) -> None:
-        """Pause after the link opens for a device that needs one.
-
-        Never given back: one wait per connect is cheap to keep paying.
-        """
+        """Pause after the link opens for a device that needs one."""
         opens = self._unit.opens - self._opens
         failed = self._unit.failed_opens - self._failed_opens
+        self._clean_opens += self._unit.answered_opens - self._answered_opens
         self._opens, self._failed_opens = self._unit.opens, self._unit.failed_opens
-        if not failed:
-            if opens:
-                self._bad_opens = 0
+        self._answered_opens = self._unit.answered_opens
+        if failed:
+            self._lengthen(failed)
             return
+        if opens:
+            self._bad_opens = 0
+        if self._clean_opens >= ANSWERED_OPENS:
+            self._shorten()
+
+    def _lengthen(self, failed: int) -> None:
+        """Take the next pause once unanswered opens form a pattern."""
+        self._clean_opens = 0
         self._bad_opens += failed
         if self._bad_opens < FAILED_OPENS:
             return
@@ -188,4 +199,18 @@ class LinkTuner:
             bad_opens,
         )
         self._delay = longer[0]
+        self._unit.require_connect_delay(self._delay)
+
+    def _shorten(self) -> None:
+        """Give one step of the pause back to a link that opens cleanly."""
+        self._clean_opens = 0
+        if not self._delay:
+            return
+        shorter = [pause for pause in CONNECT_DELAYS if pause < self._delay]
+        self._delay = shorter[-1] if shorter else 0.0
+        _LOGGER.debug(
+            "Shortening the connect delay to %s s after %d opens answered at once",
+            self._delay,
+            ANSWERED_OPENS,
+        )
         self._unit.require_connect_delay(self._delay)
