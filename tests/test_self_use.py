@@ -26,13 +26,20 @@ class FakeRules:
     """Stored time-of-use rules behind the view, as the ESI behaves."""
 
     def __init__(
-        self, unit: MockModbusUnit, *, status: int = 0, sticks: bool = True
+        self,
+        unit: MockModbusUnit,
+        *,
+        status: int = 0,
+        sticks: bool = True,
+        busy: bool = False,
     ) -> None:
         """Show rule 4 first, as SofarCloud's Time-of-Use page leaves it."""
         self.unit = unit
         self.status = status
         self.sticks = sticks
+        self.busy = busy
         self.saves = 0
+        self.sleeps = 0
         self.rules = {4: list(RULE_4), 8: list(RULE_8)}
         self.writes: list[WriteEvent] = []
         show(unit, self.rules[4])
@@ -47,6 +54,13 @@ class FakeRules:
             self.rules[event.values[0]] = [*event.values[:15], 0]
             self.saves += 1
         show(self.unit, [*self.rules[event.values[0]][:15], self.status])
+        if self.busy:
+            self.unit.holding[VIEW + 15] = 1
+
+    async def finish_save(self, _delay: float) -> None:
+        """Stand in for the poll's sleep: the save completes meanwhile."""
+        self.sleeps += 1
+        self.unit.holding[VIEW + 15] = self.status
 
 
 @pytest.fixture
@@ -129,16 +143,34 @@ async def test_a_save_that_does_not_stick_raises(
         await inverter.self_use.async_write_settings(battery_priority=False)
 
 
+async def test_a_busy_save_is_waited_for(
+    inverter: SofarInverter,
+    mock_modbus_unit: MockModbusUnit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = FakeRules(mock_modbus_unit, busy=True)
+    monkeypatch.setattr("sofar_modbus.settings.asyncio.sleep", rules.finish_save)
+    await inverter.self_use.async_write_settings(battery_priority=False)
+    assert rules.sleeps == 1
+    assert rules.rules[8][11] == 0
+
+
 async def test_a_rule_that_never_shows_raises(
     inverter: SofarInverter,
     mock_modbus_unit: MockModbusUnit,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("sofar_modbus.settings._RULE_POLL_STEP", 0)
+    sleeps: list[float] = []
+
+    async def record(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("sofar_modbus.settings.asyncio.sleep", record)
     show(mock_modbus_unit, RULE_4)
     mock_modbus_unit.on_write(lambda event: show(mock_modbus_unit, RULE_4))
     with pytest.raises(SelfUseWriteError, match="did not select"):
         await inverter.self_use.async_write_settings(battery_priority=False)
+    assert len(sleeps) == 19
 
 
 @pytest.mark.parametrize("cutoff", [9, 101])

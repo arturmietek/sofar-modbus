@@ -353,13 +353,14 @@ class SelfUse(SofarComponent):
 
     async def _async_poll_view(self, ready: Callable[[list[int]], bool]) -> list[int]:
         """The view once ``ready`` holds, or the last read if it never does."""
-        for _ in range(_RULE_POLLS):
+        for attempt in range(_RULE_POLLS):
+            if attempt:
+                await asyncio.sleep(_RULE_POLL_STEP)
             words = await self._unit.read_holding_registers(
                 _RULE_VIEW, _RULE_VIEW_WORDS
             )
             if ready(words):
                 return words
-            await asyncio.sleep(_RULE_POLL_STEP)
         return words
 
 
