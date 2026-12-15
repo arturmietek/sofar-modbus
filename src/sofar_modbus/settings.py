@@ -5,6 +5,11 @@ The device takes paired registers only as one block write.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
+from modbus_connection import ModbusError
 from modbus_connection.encode import encode_int
 from modbus_connection.model import boolean, enum, flags, gauge, int32, integer
 
@@ -19,6 +24,7 @@ from .enums import (
     PassiveModeTimeoutAction,
     PowerControlFlags,
     RemoteSwitchOnOff,
+    SelfUseFlags,
     SyncRtcResult,
 )
 from .model import SofarComponent
@@ -232,6 +238,130 @@ class ChargerMode(SofarComponent):
     async def async_write_mode(self, mode: ChargerUseMode) -> None:
         """Set the energy-management mode."""
         await self.write("charger_use_mode", mode)
+
+
+# SofarCloud stores self-use as time-of-use rule 8, past the spec's 0-7.
+_SELF_USE_RULE = 8
+_RULE_VIEW = 0x1120
+_RULE_VIEW_WORDS = 16
+_FLAGS = 0x112B - _RULE_VIEW
+_CUTOFF = 0x112C - _RULE_VIEW
+_STATUS = 0x112F - _RULE_VIEW
+# Writing this to the status word saves the whole view to EEPROM.
+_RULE_SAVE = 1
+_RULE_SAVED = 0
+_RULE_BUSY = 1
+# Selecting a rule took under 2 s on an ESI-10K-T1.
+_RULE_POLLS = 20
+_RULE_POLL_STEP = 0.5
+
+
+class SelfUseWriteError(ModbusError):
+    """The inverter did not take a self-use settings write."""
+
+
+class SelfUse(SofarComponent):
+    """Self-use mode's grid charging and battery priority settings."""
+
+    applies_to = HYBRID
+
+    # The rule view shows whichever rule SofarCloud selected last.
+    _rule = integer(_RULE_VIEW, signed=False)
+    _flags = flags(_RULE_VIEW + _FLAGS, SelfUseFlags, signed=False)
+    _battery_priority_cutoff_soc = integer(_RULE_VIEW + _CUTOFF, signed=False, unit="%")
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the component and its write lock."""
+        super().__init__(*args, **kwargs)
+        self._write_lock = asyncio.Lock()
+
+    @property
+    def grid_charging(self) -> bool | None:
+        """Whether the battery may charge from the grid."""
+        return self._flag(SelfUseFlags.GRID_CHARGING)
+
+    @property
+    def battery_priority(self) -> bool | None:
+        """Whether the battery holds its charge at the priority cut-off."""
+        return self._flag(SelfUseFlags.BATTERY_PRIORITY)
+
+    @property
+    def battery_priority_cutoff_soc(self) -> int | None:
+        """Charge battery priority holds the battery at, in %."""
+        if self._rule != _SELF_USE_RULE:
+            return None
+        return self._battery_priority_cutoff_soc
+
+    def _flag(self, flag: SelfUseFlags) -> bool | None:
+        """Whether ``flag`` is set, while rule 8 shows."""
+        if self._rule != _SELF_USE_RULE or (current := self._flags) is None:
+            return None
+        return flag in current
+
+    async def async_write_settings(
+        self,
+        *,
+        grid_charging: bool | None = None,
+        battery_priority: bool | None = None,
+        battery_priority_cutoff_soc: int | None = None,
+    ) -> None:
+        """Change the given settings, keeping the rest of rule 8."""
+        if battery_priority_cutoff_soc is not None and not (
+            10 <= battery_priority_cutoff_soc <= 100
+        ):
+            raise ValueError(
+                f"battery priority cut-off {battery_priority_cutoff_soc}% "
+                "is outside 10-100"
+            )
+        async with self._write_lock:
+            current = await self._async_select_self_use_rule()
+            wanted = list(current)
+            for flag, on in (
+                (SelfUseFlags.GRID_CHARGING, grid_charging),
+                (SelfUseFlags.BATTERY_PRIORITY, battery_priority),
+            ):
+                if on is None:
+                    continue
+                wanted[_FLAGS] = (
+                    wanted[_FLAGS] | int(flag) if on else wanted[_FLAGS] & ~int(flag)
+                )
+            if battery_priority_cutoff_soc is not None:
+                wanted[_CUTOFF] = battery_priority_cutoff_soc
+            # Every write wears the EEPROM, so skip one that changes nothing.
+            if wanted == current:
+                return
+            wanted[_STATUS] = _RULE_SAVE
+            await self._unit.write_registers(_RULE_VIEW, wanted)
+            saved = await self._async_poll_view(
+                lambda view: view[_STATUS] != _RULE_BUSY
+            )
+            if saved[_STATUS] != _RULE_SAVED:
+                raise SelfUseWriteError(
+                    f"inverter reports self-use write status 0x{saved[_STATUS]:04X}"
+                )
+            # A stale success reads the same, so only the values prove it.
+            if (saved[_FLAGS], saved[_CUTOFF]) != (wanted[_FLAGS], wanted[_CUTOFF]):
+                raise SelfUseWriteError("inverter kept its old self-use settings")
+
+    async def _async_select_self_use_rule(self) -> list[int]:
+        """Show rule 8 in the view, which saves nothing, and read it."""
+        await self._unit.write_registers(_RULE_VIEW, [_SELF_USE_RULE])
+        words = await self._async_poll_view(lambda view: view[0] == _SELF_USE_RULE)
+        if words[0] != _SELF_USE_RULE:
+            raise SelfUseWriteError("inverter did not select self-use rule 8")
+        return words
+
+    async def _async_poll_view(self, ready: Callable[[list[int]], bool]) -> list[int]:
+        """The view once ``ready`` holds, or the last read if it never does."""
+        for attempt in range(_RULE_POLLS):
+            if attempt:
+                await asyncio.sleep(_RULE_POLL_STEP)
+            words = await self._unit.read_holding_registers(
+                _RULE_VIEW, _RULE_VIEW_WORDS
+            )
+            if ready(words):
+                return words
+        return words
 
 
 class PassiveMode(SofarComponent):

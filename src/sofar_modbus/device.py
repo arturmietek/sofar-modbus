@@ -69,6 +69,7 @@ from .settings import (
     PassiveMode,
     RemoteControl,
     RtcSync,
+    SelfUse,
 )
 from .tuning import LinkStats, LinkTuning, TimedUnit
 from .variants import (
@@ -190,6 +191,7 @@ SETTING_COMPONENTS: Final[tuple[str, ...]] = (
     "remote",
     "active_power_control",
     "charger",
+    "self_use",
     "passive",
 )
 
@@ -345,6 +347,7 @@ class SofarInverter(Device):
         self.remote = RemoteControl(link)
         self.active_power_control = ActivePowerControl(link)
         self.charger = ChargerMode(link)
+        self.self_use = SelfUse(link)
         self.passive = PassiveMode(link)
         # Read via async_read_pack(), one pack at a time; never in the poll.
         self.battery_pack = BatteryPack(link)
@@ -382,6 +385,7 @@ class SofarInverter(Device):
             "remote": self.remote,
             "active_power_control": self.active_power_control,
             "charger": self.charger,
+            "self_use": self.self_use,
             "passive": self.passive,
         }
         self._pv_strings = {

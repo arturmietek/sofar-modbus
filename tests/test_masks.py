@@ -61,6 +61,14 @@ SELF_DENYING_MASK = [0x0000, 0x0000, 0x0000, 0x00F0]
 CHARGE_CUTOFF_MASK = [0x0068, 0xFE35, 0x0FFF, 0xFFFF]
 # The same block with 0x105B denied.
 NO_CHARGE_CUTOFF_MASK = [0x0068, 0xFE35, 0x07FF, 0xFFFF]
+# Captured from an ESI-10K-T1, declaring the reserved 0x112B and 0x112C.
+SELF_USE_MASK = [0x000F, 0xFFFF, 0xFFFF, 0x0FFF]
+# The same block with 0x112B denied.
+NO_SELF_USE_MASK = [0x000F, 0xF7FF, 0xFFFF, 0x0FFF]
+# 0x1120-0x112C on that ESI with SofarCloud on self-use, rule 8.
+SELF_USE_RULE = [8, 1, 0, 0x173B, 100, 0, 500, 0x0101, 0x0C1F, 0x7F, 4, 2, 70]
+# The same registers after SofarCloud showed time-of-use rule 4.
+TOU_RULE_4 = [4, 0, 0x0100, 0x0500, 100, 0, 2500, 0x0101, 0x0C1F, 0x7F, 0, 0, 80]
 
 # Every block this library reads registers from, spelled out so a change
 # to MASK_BLOCKS has to be made here too.
@@ -426,6 +434,41 @@ async def test_a_pv_inverter_is_not_asked_about_the_charge_cutoff(
 ) -> None:
     await pv_inverter.async_update()
     assert not any(event.address == 0x1040 for event in mock_modbus_unit.read_events)
+
+
+async def test_a_declared_self_use_rule_is_read(
+    hybrid: SofarInverter, mock_modbus_unit: MockModbusUnit
+) -> None:
+    mock_modbus_unit.holding[0x1100] = SELF_USE_MASK
+    mock_modbus_unit.holding[0x1120] = SELF_USE_RULE
+    assert "self_use" not in hybrid.expected_components
+    await hybrid.async_update()
+    assert "self_use" in hybrid.expected_components
+    assert hybrid.self_use.grid_charging is False
+    assert hybrid.self_use.battery_priority is True
+    assert hybrid.self_use.battery_priority_cutoff_soc == 70
+
+
+async def test_another_selected_rule_hides_self_use(
+    hybrid: SofarInverter, mock_modbus_unit: MockModbusUnit
+) -> None:
+    """SofarCloud leaves the rule it read last in the shared view."""
+    mock_modbus_unit.holding[0x1100] = SELF_USE_MASK
+    mock_modbus_unit.holding[0x1120] = TOU_RULE_4
+    await hybrid.async_update()
+    assert "self_use" in hybrid.settings_components
+    assert hybrid.self_use.grid_charging is None
+    assert hybrid.self_use.battery_priority is None
+    assert hybrid.self_use.battery_priority_cutoff_soc is None
+
+
+async def test_a_denied_self_use_rule_is_not_polled(
+    hybrid: SofarInverter, mock_modbus_unit: MockModbusUnit
+) -> None:
+    mock_modbus_unit.holding[0x1100] = NO_SELF_USE_MASK
+    await hybrid.async_update()
+    assert "self_use" not in hybrid.settings_components
+    assert not any(event.address == 0x1120 for event in mock_modbus_unit.read_events)
 
 
 async def test_an_unknown_serial_takes_its_type_from_the_masks(

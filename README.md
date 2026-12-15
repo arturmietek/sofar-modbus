@@ -258,6 +258,24 @@ not written again, and the call is not meant for automations that run often.
 Three-phase hybrids only, and a lead-acid battery is refused: both need a
 write no owner has tested yet.
 
+SofarCloud keeps the self-use extras (grid charging, battery priority and its
+cut-off) as an undocumented time-of-use rule, number 8, at reserved registers:
+
+```python
+await inverter.self_use.async_write_settings(
+    battery_priority=True, battery_priority_cutoff_soc=70
+)
+```
+
+The time-of-use registers show one rule at a time, whichever was selected
+last, and SofarCloud selects another whenever it reads its Time-of-Use page.
+So `grid_charging`, `battery_priority` and `battery_priority_cutoff_soc` read
+`None` while another rule shows. A write selects rule 8 first, which saves
+nothing, then saves rule 8 with only the given values changed and reads it back:
+a save the inverter refuses or does not keep raises `SelfUseWriteError`, a
+`ModbusError`. Each save is a stored write, so values already set are not
+written again. Hybrids only, and only where the mask declares 0x112B.
+
 A BTS battery tower multiplexes every pack onto one register block, so packs are
 read one at a time, by their own call rather than by either poll:
 

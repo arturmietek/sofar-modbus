@@ -140,7 +140,7 @@ def test_each_component_name_polls_its_own_attribute(
     hybrid: SofarInverter,
 ) -> None:
     assert len(READING_COMPONENTS) == 18
-    assert len(SETTING_COMPONENTS) == 12
+    assert len(SETTING_COMPONENTS) == 13
     assert hybrid._components.keys() == {*READING_COMPONENTS, *SETTING_COMPONENTS}
     for name, component in hybrid._components.items():
         assert component is getattr(hybrid, name)
@@ -274,7 +274,7 @@ async def test_setup_never_reads_the_serial_number(
     await device._async_setup()
 
     # PV mask, rating, EPS probe, tower probe, meter mask, event log,
-    # battery config mask; never the serial.
+    # battery config mask, settings mask; never the serial.
     assert [e.address for e in mock_modbus_unit.read_events] == [
         0x0580,
         0x06ED,
@@ -283,6 +283,7 @@ async def test_setup_never_reads_the_serial_number(
         0x0680,
         0x1480,
         0x1040,
+        0x1100,
     ]
     assert device.serial_number == HYBRID_SERIAL
     assert device.model == "HYDxxKTL-3P"
@@ -940,6 +941,7 @@ async def test_detection_and_setup_log_what_they_found(
         "keeping meter_energy",
         "Inverter SP1ES12345678 does not declare 0x105B in its mask, "
         "dropping battery_charge_cutoff",
+        "Inverter SP1ES12345678 does not declare 0x112B in its mask, dropping self_use",
         "Inverter SP1ES12345678 is GEN|X3|HYBRID|EPS|PM|BAT_BTS, model HYDxxKTL-3P; "
         "readings: state, grid, offgrid, offgrid_three_phase, pv_1_2, "
         "battery_1_2, battery_3_8, battery_totals, energy, meter_energy, "
