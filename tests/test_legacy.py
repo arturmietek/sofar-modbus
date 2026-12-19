@@ -98,7 +98,7 @@ def test_serial_prefix_names_the_model_series(
 async def test_identity_record_holds_the_versions(ktlx_unit: MockModbusUnit) -> None:
     inverter = await SofarLegacyInverter.async_detect(ktlx_unit)
     identity = inverter.identity
-    assert identity.device_code == 0x0001
+    assert identity.production_code == 0x0001
     assert identity.software_version == "V300"
     assert identity.hardware_version == "V100"
     assert identity.dsp_version == "V300"

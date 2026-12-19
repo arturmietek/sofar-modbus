@@ -229,7 +229,7 @@ async def _query_legacy(unit: TimedUnit, ranges: list[tuple[int, int]]) -> int:
         print(f"Could not read the serial number: {_error(err)}")
         print(f"{unit.reads} Modbus reads, {_timings(unit.stats)}")
         return 1
-    # A code word, then seven words of serial number.
+    # The production code, then seven words of serial number.
     serial = b"".join(word.to_bytes(2) for word in words[1:8]).decode(
         "ascii", "replace"
     )
