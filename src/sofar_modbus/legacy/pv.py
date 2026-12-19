@@ -1,9 +1,4 @@
-"""Everything a G1 PV inverter reports, holding registers 0x0000-0x0020.
-
-Laid out as Sofar's "1-40kW-G1" Modbus protocol v1.01 has it, and checked
-against an SF4ES005 (KTL-X, three phase) and an SA3ES216 (TL-G3, single
-phase); ``tests/test_legacy.py`` pins both.
-"""
+"""G1 PV readings, holding 0x0000-0x0020, as the G1 protocol v1.01."""
 
 from __future__ import annotations
 
@@ -15,11 +10,7 @@ from .enums import PvRunMode
 
 
 class LegacyPv(TornReadCorrectedComponent):
-    """A G1 PV inverter's state, strings, grid output and yield.
-
-    One map for single and three phase alike: a single-phase inverter
-    reads zero on the S and T phases.
-    """
+    """One map for both: a single-phase unit reads zero on S and T."""
 
     applies_to = PV
 
@@ -52,9 +43,9 @@ class LegacyPv(TornReadCorrectedComponent):
     inner_temperature = integer(0x001C, signed=True, unit="°C")
     bus_voltage = gauge(0x001D, 0.1, signed=False, unit="V")
     pv_voltage_1_check = gauge(0x001E, 0.1, signed=False, unit="V")
-    """PV1 voltage as the second (slave) processor samples it."""
+    """PV1 voltage as the slave processor samples it."""
     pv_voltage_2_check = gauge(0x001F, 0.1, signed=False, unit="V")
-    """PV2 voltage as the second (slave) processor samples it."""
+    """PV2 voltage as the slave processor samples it."""
     countdown = integer(0x0020, signed=False, unit="s")
     """Seconds left before the inverter connects to the grid."""
 

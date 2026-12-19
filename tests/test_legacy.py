@@ -1,10 +1,4 @@
-"""The older (G1) register map, pinned against two real inverters.
-
-The register words below are copied verbatim from ``script/query.py
---legacy`` dumps posted in issue #122: a three-phase SF4ES005 (KTL-X) at
-unit 1 and a single-phase SA3ES216 (TL-G3) at unit 4: the holding block read
-on 2026-12-17, the identity record on 2026-12-19.
-"""
+"""The G1 map, pinned to literal words dumped from two units in #122."""
 
 from __future__ import annotations
 
@@ -69,13 +63,13 @@ def tlg3_unit(mock_modbus_unit: MockModbusUnit) -> MockModbusUnit:
     return mock_modbus_unit
 
 
-def test_identify_maps_serial_prefixes() -> None:
-    assert identify("SF4ES005L8E778") == PV | X3
-    assert identify("SA3ES216NAX296") == PV | X1
-    assert identify("SM1X1234") == PV
-    # The storage models of this generation read another map.
-    assert identify("SM1E1234") == InverterType(0)
-    assert identify("WHAT") == InverterType(0)
+def test_identify_keys_on_the_family() -> None:
+    assert identify("SF4ES005L8E778") == (PV | X3, "KTL-X")
+    assert identify("SA3ES216NAX296") == (PV | X1, "TL-G3")
+    assert identify("ZA3ES216NAX296") == (PV | X1, "TL-G3")
+    assert identify("SH1ES005L8E778") == (PV | X1, None)
+    assert identify("SM1ES005L8E778") == (InverterType(0), None)
+    assert identify("WHAT") == (InverterType(0), None)
 
 
 @pytest.mark.parametrize(
@@ -83,6 +77,7 @@ def test_identify_maps_serial_prefixes() -> None:
     [
         ("SF4ES005L8E778", "KTL-X", 2),
         ("SA3ES216NAX296", "TL-G3", 1),
+        ("SA1ES216NAX296", None, 1),
         ("SJ2X1234", None, 2),
         ("WHAT", None, 2),
     ],
@@ -257,6 +252,6 @@ async def test_a_timeout_that_closes_the_link_stays_a_plain_timeout(
 def test_unknown_and_storage_serials_are_unrecognized(
     mock_modbus_unit: MockModbusUnit,
 ) -> None:
-    for serial in ("SM1E1234", "WHAT"):
+    for serial in ("SM1E1234", "SE1E1234", "WHAT"):
         inverter = SofarLegacyInverter(mock_modbus_unit, serial_number=serial)
         assert inverter.unrecognized

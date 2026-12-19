@@ -19,58 +19,61 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# This generation reports no model name; the serial's prefix is all there is.
-# Each entry: prefix, inverter type, model series, PV inputs (MPPT). A model
-# series and a single PV input are listed only where a unit confirmed them.
-_SERIAL_PREFIXES: tuple[tuple[str, InverterType, str | None, int], ...] = (
-    ("SA1", PV | X1, None, 2),
-    ("SA3", PV | X1, "TL-G3", 1),
-    ("SB1", PV | X1, None, 2),
-    ("ZA3", PV | X1, None, 2),
-    ("SC1", PV | X3, None, 2),
-    ("SD1", PV | X3, None, 2),
-    ("SF4", PV | X3, "KTL-X", 2),
-    ("SH1", PV | X3, None, 2),
-    ("SJ2", PV | X3, None, 2),
-    ("SL1", PV | X3, None, 2),
-    ("SM1", PV, None, 2),
-)
-# The storage inverters of this generation read another map (0x0200).
-_STORAGE_PREFIXES = ("SE1E", "SM1E", "ZE1E", "ZM1E")
+_SINGLE = PV | X1
+_THREE = PV | X3
+
+# Serial characters 2-3 name the family; the first is only the brand. Each
+# family: type, model series, PV inputs this map reads. The storage and
+# hybrid families (E1, M1) read another map and are left out.
+_FAMILIES: dict[str, tuple[InverterType, str | None, int]] = {
+    "A1": (_SINGLE, None, 1),
+    "A3": (_SINGLE, "TL-G3", 1),
+    "B1": (_SINGLE, None, 2),
+    "C1": (_THREE, None, 2),
+    "C2": (_THREE, None, 2),
+    "C3": (_THREE, None, 2),
+    "C4": (_THREE, None, 2),
+    "D1": (_THREE, None, 2),
+    "D3": (_THREE, None, 2),
+    "D4": (_THREE, None, 2),
+    "F1": (_THREE, "KTL-X", 2),
+    "F2": (_THREE, "KTL-X", 2),
+    "F3": (_THREE, "KTL-X", 2),
+    "F4": (_THREE, "KTL-X", 2),
+    "G1": (_THREE, None, 2),
+    "G3": (_THREE, None, 2),
+    "G4": (_THREE, None, 2),
+    "H1": (_SINGLE, None, 2),
+    "I1": (_THREE, None, 2),
+    "J1": (_THREE, None, 2),
+    "J2": (_THREE, None, 2),
+    "K1": (_SINGLE, None, 2),
+    "L1": (_THREE, None, 2),
+    "N1": (_THREE, None, 2),
+}
 
 _READINGS = ("pv",)
 
 
-def identify(serial: str) -> InverterType:
-    """The inverter type a serial number implies, or ``InverterType(0)``.
-
-    A storage inverter's serial also returns ``InverterType(0)``: its map is
-    not this one.
-    """
-    return _lookup(serial)[0]
+def identify(serial: str) -> tuple[InverterType, str | None]:
+    """Type and model series of a serial; ``InverterType(0)`` if unknown."""
+    invertertype, model, _ = _lookup(serial)
+    return invertertype, model
 
 
 def _lookup(serial: str) -> tuple[InverterType, str | None, int]:
-    """The type, model series and PV input count a serial number implies."""
-    if not serial.startswith(_STORAGE_PREFIXES):
-        for prefix, invertertype, model, pv_inputs in _SERIAL_PREFIXES:
-            if serial.startswith(prefix):
-                return invertertype, model, pv_inputs
-    return InverterType(0), None, 2
+    """Family entry of a serial, keyed on characters 2-3."""
+    return _FAMILIES.get(serial[1:3], (InverterType(0), None, 2))
 
 
 class SofarLegacyInverter(Device):
-    """An older-generation Sofar PV inverter reached through a ``ModbusUnit``.
-
-    Read-only and RTU only. Everything it reports comes from one holding
-    block, so a poll is a single request.
-    """
+    """A G1 PV inverter: read-only, and every poll is a single request."""
 
     model: str | None
-    """The model series the serial's prefix names; the inverter reports none."""
+    """The family's model series; the inverter reports no model name."""
 
     pv_inputs: int
-    """How many PV inputs (MPPT) the model has. Both are always read."""
+    """PV inputs the map reads for this family; the G1 map has no PV3."""
 
     def __init__(
         self,
@@ -97,11 +100,7 @@ class SofarLegacyInverter(Device):
     async def async_detect(
         cls, unit: ModbusUnit, *, timeout: float | None = None
     ) -> Self:
-        """Build an inverter for a caller that does not know its serial.
-
-        Raises ``InverterSilentError`` when the link is open and nothing
-        answers, as ``SofarInverter.async_detect()`` does.
-        """
+        """Build from the identity record; silence raises like the modern."""
         unit.require_timeout(timeout)
         identity = LegacyIdentity(unit)
         with _silent_on_open_link(unit, keep_gateway_error=True):
@@ -114,7 +113,7 @@ class SofarLegacyInverter(Device):
 
     @property
     def unrecognized(self) -> bool:
-        """Whether the serial names no PV inverter of this generation."""
+        """Whether the serial names no PV family of this generation."""
         return PV not in self.inverter_type
 
     @property
@@ -128,22 +127,14 @@ class SofarLegacyInverter(Device):
         return frozenset(_READINGS)
 
     async def async_update(self) -> UpdateReport:
-        """Refresh everything this inverter reports.
-
-        Same contract as ``SofarInverter``: a dead link raises, and so does
-        an open one nothing answers on, as ``InverterSilentError``.
-        """
+        """Refresh everything, with the same contract as ``SofarInverter``."""
         with _silent_on_open_link(self.modbus_unit, keep_gateway_error=False):
             return await self.async_poll(_READINGS)
 
     async def async_read_raw(
         self, names: Iterable[str] | None = None, *, redact_serial: bool = False
     ) -> Raw:
-        """Every register this inverter reads, undecoded, for diagnostics.
-
-        ``redact_serial=True`` leaves the serial number's registers out.
-        Nothing notifies here: a diagnostics download is not a poll.
-        """
+        """Undecoded registers for diagnostics, without notifying anyone."""
         if names is None:
             names = _READINGS if redact_serial else ("identity", *_READINGS)
         return await super().async_read_raw(names)

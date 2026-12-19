@@ -22,11 +22,14 @@ Includes the Azzurro and ZCS rebadges.
 1-40kW G1 range (KTL-X, TL-G3 and their kin), over the one holding block
 from 0x0000, with the serial number and firmware versions in an identity
 record at input 0x2000-0x200F. It is read-only, and a poll is a single
-request. Serial prefixes: `SA1`, `SA3`,
-`SB1`, `ZA3` (single phase), `SC1`, `SD1`, `SF4`, `SH1`, `SJ2`, `SL1` (three
-phase) and `SM1`. The map follows Sofar's "1-40kW-G1" protocol v1.01 and is
-pinned against an SF4 KTL-X and an SA3 TL-G3. This generation's storage
-inverters (`SE1E`, `SM1E`, `ZE1E`, `ZM1E`, the 0x0200 block) are not
+request. Serial characters 2-3 name the family, with any brand letter
+first (`S`, or `Z` and `T` for OEM builds): `A1`, `A3`, `B1`, `H1`, `K1`
+(single phase), `C1`-`C4`, `D1`, `D3`, `D4`, `F1`-`F4`, `G1`, `G3`, `G4`,
+`I1`, `J1`, `J2`, `L1`, `N1` (three phase). The `I` and `J` families have a
+third MPPT, which the G1 map has no register for, so only PV1 and PV2 are
+read. The map follows Sofar's "1-40kW-G1" protocol v1.01 and is pinned
+against an SF4 KTL-X and an SA3 TL-G3. This generation's storage and hybrid
+inverters (families `E1` and `M1`, the 0x0200 block) are not
 supported. The two generations share serial prefixes and an older inverter
 times out on the newer map rather than refusing it, so neither class guesses:
 try `SofarInverter.async_detect()` first, and `SofarLegacyInverter.async_detect()`
