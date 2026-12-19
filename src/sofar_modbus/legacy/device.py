@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self
 
@@ -60,15 +59,6 @@ def _lookup(serial: str) -> tuple[InverterType, str | None, int]:
     return InverterType(0), None, 2
 
 
-def clean_serial(raw: str) -> str:
-    """The serial number in ``LegacyIdentity``'s registers, without the rest.
-
-    The block opens with a register that is not text, so only letters,
-    digits, spaces and dashes are kept.
-    """
-    return re.sub(r"[^A-Za-z0-9 -]", "", raw).strip()
-
-
 class SofarLegacyInverter(Device):
     """An older-generation Sofar PV inverter reached through a ``ModbusUnit``.
 
@@ -116,9 +106,9 @@ class SofarLegacyInverter(Device):
         identity = LegacyIdentity(unit)
         with _silent_on_open_link(unit, keep_gateway_error=True):
             await identity.async_update(notify=False)
-        raw = identity.serial_number
-        assert raw is not None
-        device = cls(unit, serial_number=clean_serial(raw), timeout=timeout)
+        serial = identity.serial_number
+        assert serial is not None
+        device = cls(unit, serial_number=serial.strip(), timeout=timeout)
         device.identity = identity
         return device
 

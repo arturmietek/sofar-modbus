@@ -2,7 +2,8 @@
 
 The register words below are copied verbatim from ``script/query.py
 --legacy`` dumps posted in issue #122: a three-phase SF4ES005 (KTL-X) at
-unit 1 and a single-phase SA3ES216 (TL-G3) at unit 4, read on 2026-12-17.
+unit 1 and a single-phase SA3ES216 (TL-G3) at unit 4: the holding block read
+on 2026-12-17, the identity record on 2026-12-19.
 """
 
 from __future__ import annotations
@@ -13,17 +14,19 @@ from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 
 from sofar_modbus import InverterSilentError, SofarLegacyInverter
 from sofar_modbus.legacy import PvRunMode, identify
-from sofar_modbus.legacy.device import clean_serial
 from sofar_modbus.variants import PV, X1, X3, InverterType
 
 from .conftest import drop_link_on_read
 
-# Input registers 0x2002-0x2007, as each inverter answered them.
-KTLX_SERIAL_WORDS = [
-    0x0001, 0x5346, 0x3445, 0x5330, 0x3035, 0x4C38,
+# Input registers 0x2000-0x200F (the identity record), as each inverter
+# answered them on 2026-12-19.
+KTLX_IDENTITY_WORDS = [
+    0x0001, 0x5346, 0x3445, 0x5330, 0x3035, 0x4C38, 0x4537, 0x3738,
+    0x5633, 0x3030, 0x5631, 0x3030, 0x5633, 0x3030, 0x5633, 0x3030,
 ]  # fmt: skip
-TLG3_SERIAL_WORDS = [
-    0x000B, 0x5341, 0x3345, 0x5332, 0x3136, 0x4E41,
+TLG3_IDENTITY_WORDS = [
+    0x000B, 0x5341, 0x3345, 0x5332, 0x3136, 0x4E41, 0x5832, 0x3936,
+    0x5633, 0x3635, 0x5632, 0x3030, 0x5633, 0x3635, 0x5633, 0x3635,
 ]  # fmt: skip
 
 # Holding registers 0x0000-0x0020, as each inverter answered them.
@@ -46,7 +49,7 @@ TLG3_HOLDING_WORDS = [
 def _load(unit: MockModbusUnit, serial: list[int], holding: list[int]) -> None:
     unit.load_raw(
         {
-            "input": {0x2002 + offset: word for offset, word in enumerate(serial)},
+            "input": {0x2000 + offset: word for offset, word in enumerate(serial)},
             "holding": dict(enumerate(holding)),
         }
     )
@@ -55,20 +58,20 @@ def _load(unit: MockModbusUnit, serial: list[int], holding: list[int]) -> None:
 @pytest.fixture
 def ktlx_unit(mock_modbus_unit: MockModbusUnit) -> MockModbusUnit:
     """The three-phase KTL-X, as dumped."""
-    _load(mock_modbus_unit, KTLX_SERIAL_WORDS, KTLX_HOLDING_WORDS)
+    _load(mock_modbus_unit, KTLX_IDENTITY_WORDS, KTLX_HOLDING_WORDS)
     return mock_modbus_unit
 
 
 @pytest.fixture
 def tlg3_unit(mock_modbus_unit: MockModbusUnit) -> MockModbusUnit:
     """The single-phase TL-G3, as dumped."""
-    _load(mock_modbus_unit, TLG3_SERIAL_WORDS, TLG3_HOLDING_WORDS)
+    _load(mock_modbus_unit, TLG3_IDENTITY_WORDS, TLG3_HOLDING_WORDS)
     return mock_modbus_unit
 
 
 def test_identify_maps_serial_prefixes() -> None:
-    assert identify("SF4ES005L8") == PV | X3
-    assert identify("SA3ES216NA") == PV | X1
+    assert identify("SF4ES005L8E778") == PV | X3
+    assert identify("SA3ES216NAX296") == PV | X1
     assert identify("SM1X1234") == PV
     # The storage models of this generation read another map.
     assert identify("SM1E1234") == InverterType(0)
@@ -78,8 +81,8 @@ def test_identify_maps_serial_prefixes() -> None:
 @pytest.mark.parametrize(
     ("serial", "model", "pv_inputs"),
     [
-        ("SF4ES005L8", "KTL-X", 2),
-        ("SA3ES216NA", "TL-G3", 1),
+        ("SF4ES005L8E778", "KTL-X", 2),
+        ("SA3ES216NAX296", "TL-G3", 1),
         ("SJ2X1234", None, 2),
         ("WHAT", None, 2),
     ],
@@ -92,16 +95,21 @@ def test_serial_prefix_names_the_model_series(
     assert inverter.pv_inputs == pv_inputs
 
 
-def test_clean_serial_drops_the_leading_register() -> None:
-    assert clean_serial("\x00\x01SF4ES005L8") == "SF4ES005L8"
-    assert clean_serial("\x00\x0bSA3ES216NA") == "SA3ES216NA"
+async def test_identity_record_holds_the_versions(ktlx_unit: MockModbusUnit) -> None:
+    inverter = await SofarLegacyInverter.async_detect(ktlx_unit)
+    identity = inverter.identity
+    assert identity.device_code == 0x0001
+    assert identity.software_version == "V300"
+    assert identity.hardware_version == "V100"
+    assert identity.dsp_version == "V300"
+    assert identity.vice_dsp_version == "V300"
 
 
 @pytest.mark.parametrize(
     ("fixture", "serial", "inverter_type", "model"),
     [
-        ("ktlx_unit", "SF4ES005L8", PV | X3, "KTL-X"),
-        ("tlg3_unit", "SA3ES216NA", PV | X1, "TL-G3"),
+        ("ktlx_unit", "SF4ES005L8E778", PV | X3, "KTL-X"),
+        ("tlg3_unit", "SA3ES216NAX296", PV | X1, "TL-G3"),
     ],
 )
 async def test_detect_reads_the_serial_from_the_input_registers(
@@ -118,12 +126,12 @@ async def test_detect_reads_the_serial_from_the_input_registers(
     assert not inverter.unrecognized
     assert inverter.model == model
     assert [(e.register_type, e.address, e.count) for e in unit.read_events] == [
-        ("input", 0x2002, 6)
+        ("input", 0x2000, 16)
     ]
 
 
 async def test_three_phase_values(ktlx_unit: MockModbusUnit) -> None:
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     report = await inverter.async_update()
     assert report.updated == {"pv"}
     pv = inverter.pv
@@ -160,7 +168,7 @@ async def test_three_phase_values(ktlx_unit: MockModbusUnit) -> None:
 
 
 async def test_single_phase_values(tlg3_unit: MockModbusUnit) -> None:
-    inverter = SofarLegacyInverter(tlg3_unit, serial_number="SA3ES216NA")
+    inverter = SofarLegacyInverter(tlg3_unit, serial_number="SA3ES216NAX296")
     await inverter.async_update()
     pv = inverter.pv
     assert pv.run_mode is PvRunMode.NORMAL
@@ -186,7 +194,7 @@ async def test_single_phase_values(tlg3_unit: MockModbusUnit) -> None:
 
 
 async def test_a_poll_is_one_request(ktlx_unit: MockModbusUnit) -> None:
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     await inverter.async_update()
     assert [(e.register_type, e.address, e.count) for e in ktlx_unit.read_events] == [
         ("holding", 0x0000, 33)
@@ -196,10 +204,10 @@ async def test_a_poll_is_one_request(ktlx_unit: MockModbusUnit) -> None:
 async def test_raw_holds_both_blocks_and_can_leave_the_serial_out(
     ktlx_unit: MockModbusUnit,
 ) -> None:
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     raw = await inverter.async_read_raw()
     assert raw["input"] == {
-        0x2002 + offset: word for offset, word in enumerate(KTLX_SERIAL_WORDS)
+        0x2000 + offset: word for offset, word in enumerate(KTLX_IDENTITY_WORDS)
     }
     assert raw["holding"] == dict(enumerate(KTLX_HOLDING_WORDS))
     assert "input" not in await inverter.async_read_raw(redact_serial=True)
@@ -215,7 +223,7 @@ async def test_detect_on_a_silent_inverter_says_so(
 
 
 async def test_a_silent_poll_says_so(ktlx_unit: MockModbusUnit) -> None:
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     ktlx_unit.fail_requests(ModbusTimeoutError("no answer"))
     with pytest.raises(InverterSilentError):
         await inverter.async_update()
@@ -224,7 +232,7 @@ async def test_a_silent_poll_says_so(ktlx_unit: MockModbusUnit) -> None:
 async def test_a_refused_poll_is_reported_not_raised(
     ktlx_unit: MockModbusUnit,
 ) -> None:
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     ktlx_unit.fail_read(0x0000, IllegalDataAddressError())
     report = await inverter.async_update()
     assert not report.updated
@@ -237,7 +245,7 @@ async def test_a_timeout_that_closes_the_link_stays_a_plain_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Silence only means a quiet inverter while the link is up."""
-    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8")
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
     await inverter.async_update()
     drop_link_on_read(monkeypatch, mock_modbus_connection, ktlx_unit)
     ktlx_unit.fail_read(0x0000, ModbusTimeoutError("adapter gone"))

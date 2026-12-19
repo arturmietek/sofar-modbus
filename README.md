@@ -20,8 +20,9 @@ Includes the Azzurro and ZCS rebadges.
 
 **`SofarLegacyInverter`** reads the older generation's PV inverters, the
 1-40kW G1 range (KTL-X, TL-G3 and their kin), over the one holding block
-from 0x0000, with the serial number in the input registers at 0x2002. It is
-read-only, and a poll is a single request. Serial prefixes: `SA1`, `SA3`,
+from 0x0000, with the serial number and firmware versions in an identity
+record at input 0x2000-0x200F. It is read-only, and a poll is a single
+request. Serial prefixes: `SA1`, `SA3`,
 `SB1`, `ZA3` (single phase), `SC1`, `SD1`, `SF4`, `SH1`, `SJ2`, `SL1` (three
 phase) and `SM1`. The map follows Sofar's "1-40kW-G1" protocol v1.01 and is
 pinned against an SF4 KTL-X and an SA3 TL-G3. This generation's storage
