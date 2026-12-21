@@ -6,6 +6,7 @@ from collections.abc import Iterable
 
 import pytest
 from modbus_connection.mock import MockModbusUnit, ReadEvent
+from modbus_connection.model import Component
 
 from sofar_modbus import (
     BatteryStrings1To2,
@@ -34,7 +35,7 @@ def covered(blocks: Iterable[ReadEvent], space: str = "holding") -> set[int]:
     }
 
 
-def field_addresses(component: object) -> set[int]:
+def field_addresses(component: Component) -> set[int]:
     """Every address a component's fields occupy, its slots included."""
     return {
         field.address + offset
