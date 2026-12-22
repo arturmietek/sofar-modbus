@@ -292,7 +292,7 @@ def test_each_fault_sits_on_the_bit_its_id_names() -> None:
 def test_shared_keys_keep_the_modern_category() -> None:
     modern = {fault.key: fault.category for fault in FAULTS_BY_ID.values()}
     shared = [fault for fault in LEGACY_FAULTS if fault.key in modern]
-    assert len(shared) == 34
+    assert len(shared) == 35
     for fault in shared:
         assert fault.category is modern[fault.key]
 

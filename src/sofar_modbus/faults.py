@@ -405,3 +405,8 @@ FAULTS: tuple[Fault, ...] = (
 
 
 FAULTS_BY_ID: dict[int, Fault] = {fault.id: fault for fault in FAULTS}
+
+
+def member_fault_id(member_name: str) -> int:
+    """The ID an ``ID001_GRID_OVER_VOLTAGE``-style member names."""
+    return int(member_name.removeprefix("ID").split("_", 1)[0])

@@ -6,7 +6,7 @@ from enum import IntFlag
 
 from modbus_connection.model import enum, flags, gauge, integer, uint32
 
-from ..faults import Fault
+from ..faults import Fault, member_fault_id
 from ..model import TornReadCorrectedComponent, corrected_total
 from ..variants import PV
 from .enums import LegacyFault1, LegacyFault2, LegacyFault4, LegacyFault5, PvRunMode
@@ -21,7 +21,7 @@ _FAULT_ENUMS: tuple[type[IntFlag], ...] = (
 
 _REGISTER_FAULTS: dict[type[IntFlag], dict[int, Fault]] = {
     register: {
-        member.value: LEGACY_FAULTS_BY_ID[int(name.removeprefix("ID").split("_", 1)[0])]
+        member.value: LEGACY_FAULTS_BY_ID[member_fault_id(name)]
         for name, member in register.__members__.items()
     }
     for register in _FAULT_ENUMS
