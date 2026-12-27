@@ -36,7 +36,7 @@ from .enums import (
     Fault30,
     SystemState,
 )
-from .faults import FAULTS_BY_ID, Fault
+from .faults import FAULTS_BY_ID, Fault, member_fault_id
 from .model import SofarComponent
 from .variants import HYBRID, PV
 
@@ -73,7 +73,7 @@ _FAULT_ENUMS: tuple[type[IntFlag], ...] = (
 
 def _fault_for(member_name: str) -> Fault | None:
     """The fault an ``ID001_GRID_OVER_VOLTAGE``-style member stands for."""
-    return FAULTS_BY_ID.get(int(member_name.removeprefix("ID").split("_", 1)[0]))
+    return FAULTS_BY_ID.get(member_fault_id(member_name))
 
 
 # IntFlag members hash by value, so bits from different registers
