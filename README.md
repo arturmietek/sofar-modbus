@@ -38,6 +38,11 @@ report = await inverter.async_update()
 print(inverter.serial_number, inverter.pv.active_power, "kW")
 ```
 
+It holds a 50 ms gap before and after each of its requests, from detection
+on. A G1 inverter misses a request that follows another device's reply too
+closely, and a poll of one request gives a tuner nothing to learn from. A
+detection that fails clears the gap again.
+
 ### Telling the generations apart
 
 The two generations share serial prefixes, and an older inverter times out on

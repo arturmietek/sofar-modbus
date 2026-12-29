@@ -19,6 +19,7 @@ from sofar_modbus.legacy import (
     PvRunMode,
     identify,
 )
+from sofar_modbus.legacy.device import MESSAGE_SPACING
 from sofar_modbus.legacy.pv import _REGISTER_FAULTS
 from sofar_modbus.variants import PV, X1, X3, InverterType
 
@@ -227,6 +228,46 @@ async def test_detect_on_a_silent_inverter_says_so(
     mock_modbus_unit.fail_requests(ModbusTimeoutError("no answer"))
     with pytest.raises(InverterSilentError):
         await SofarLegacyInverter.async_detect(mock_modbus_unit)
+
+
+async def test_detect_holds_the_gap_while_it_reads(
+    ktlx_unit: MockModbusUnit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity read already waits out another device's reply."""
+    gaps: list[float] = []
+    read = ktlx_unit.read_input_registers
+
+    async def record(address: int, count: int) -> list[int]:
+        gaps.append(ktlx_unit.message_spacing)
+        return await read(address, count)
+
+    monkeypatch.setattr(ktlx_unit, "read_input_registers", record)
+    await SofarLegacyInverter.async_detect(ktlx_unit)
+    assert gaps == [MESSAGE_SPACING]
+    assert ktlx_unit.message_spacing == MESSAGE_SPACING
+
+
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [
+        (ModbusTimeoutError("no answer"), InverterSilentError),
+        (IllegalDataAddressError(), IllegalDataAddressError),
+    ],
+    ids=["silent", "refused"],
+)
+async def test_a_failed_detect_clears_the_gap(
+    mock_modbus_unit: MockModbusUnit, error: Exception, raised: type[Exception]
+) -> None:
+    """A unit that is not a G1 inverter keeps its own pace."""
+    mock_modbus_unit.fail_requests(error)
+    with pytest.raises(raised):
+        await SofarLegacyInverter.async_detect(mock_modbus_unit)
+    assert mock_modbus_unit.message_spacing == 0.0
+
+
+def test_a_known_inverter_holds_the_gap(ktlx_unit: MockModbusUnit) -> None:
+    SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
+    assert ktlx_unit.message_spacing == MESSAGE_SPACING
 
 
 async def test_a_silent_poll_says_so(ktlx_unit: MockModbusUnit) -> None:
