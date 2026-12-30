@@ -93,7 +93,6 @@ class SofarLegacyInverter(Device):
         """Set up the sub-systems."""
         super().__init__(unit)
         unit.require_timeout(timeout)
-        unit.set_message_spacing(MESSAGE_SPACING)
         detected, self.model, self.pv_inputs = _lookup(serial_number)
         if inverter_type is None and detected:
             _LOGGER.debug("Serial %s identifies as %s", serial_number, detected.name)
@@ -141,6 +140,7 @@ class SofarLegacyInverter(Device):
 
     async def async_update(self) -> UpdateReport:
         """Refresh everything, with the same contract as ``SofarInverter``."""
+        self.modbus_unit.set_message_spacing(MESSAGE_SPACING)
         with _silent_on_open_link(self.modbus_unit, keep_gateway_error=False):
             return await self.async_poll(_READINGS)
 

@@ -265,8 +265,24 @@ async def test_a_failed_detect_clears_the_gap(
     assert mock_modbus_unit.message_spacing == 0.0
 
 
-def test_a_known_inverter_holds_the_gap(ktlx_unit: MockModbusUnit) -> None:
-    SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
+async def test_a_known_inverter_holds_the_gap(ktlx_unit: MockModbusUnit) -> None:
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
+    await inverter.async_update()
+    assert ktlx_unit.message_spacing == MESSAGE_SPACING
+
+
+async def test_a_poll_restores_the_gap_a_failed_detect_cleared(
+    ktlx_unit: MockModbusUnit,
+) -> None:
+    """A probe on the same unit ID, as in a reconfigure, costs one poll at most."""
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
+    await inverter.async_update()
+    ktlx_unit.fail_requests(ModbusTimeoutError("no answer"))
+    with pytest.raises(InverterSilentError):
+        await SofarLegacyInverter.async_detect(ktlx_unit)
+    assert ktlx_unit.message_spacing == 0.0
+    ktlx_unit.fail_requests(None)
+    await inverter.async_update()
     assert ktlx_unit.message_spacing == MESSAGE_SPACING
 
 
