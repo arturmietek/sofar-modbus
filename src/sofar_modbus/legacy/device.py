@@ -6,7 +6,7 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self
 
-from modbus_connection import ModbusTimeoutError
+from modbus_connection import GatewayTargetError, ModbusTimeoutError
 from modbus_connection.model import Device, Raw
 
 from ..device import _silent_on_open_link
@@ -160,6 +160,9 @@ class SofarLegacyInverter(Device):
             if answered and not report.updated and unit.connected:
                 _LOGGER.debug("%s missed a poll, retrying", self.serial_number)
                 report = await self.async_poll(_READINGS)
+            # A gateway answers for a sleeping inverter with an error.
+            if isinstance(err := report.failed.get("pv"), GatewayTargetError):
+                raise err
         self._last_poll_answered = bool(report.updated)
         return report
 

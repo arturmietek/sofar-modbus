@@ -352,6 +352,20 @@ async def test_a_reply_that_drops_the_link_is_not_retried(
     assert len(ktlx_unit.read_events) == 2
 
 
+@pytest.mark.parametrize("answered_before", [False, True], ids=["cold", "after_answer"])
+async def test_a_gateway_error_that_stays_reads_as_asleep(
+    ktlx_unit: MockModbusUnit, answered_before: bool
+) -> None:
+    """Some gateways answer for a sleeping inverter instead of staying silent."""
+    inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
+    if answered_before:
+        await inverter.async_update()
+    ktlx_unit.fail_requests(GatewayTargetError())
+    with pytest.raises(InverterSilentError):
+        await inverter.async_update()
+    assert len(ktlx_unit.read_events) == (3 if answered_before else 1)
+
+
 async def test_a_silent_first_poll_is_not_retried(ktlx_unit: MockModbusUnit) -> None:
     """Until the inverter has answered, silence reads as asleep."""
     inverter = SofarLegacyInverter(ktlx_unit, serial_number="SF4ES005L8E778")
