@@ -54,6 +54,13 @@ _FAMILIES: dict[str, tuple[InverterType, str | None, int]] = {
 
 _READINGS = ("pv",)
 
+MESSAGE_SPACING = 0.05
+"""Gap held around each request, from detection on.
+
+A G1 inverter misses a request that follows another device's reply too
+closely, and a poll of one request gives a tuner nothing to learn from.
+"""
+
 
 def identify(serial: str) -> tuple[InverterType, str | None]:
     """Type and model series of a serial; ``InverterType(0)`` if unknown."""
@@ -102,9 +109,14 @@ class SofarLegacyInverter(Device):
     ) -> Self:
         """Build from the identity record; silence raises like the modern."""
         unit.require_timeout(timeout)
+        unit.set_message_spacing(MESSAGE_SPACING)
         identity = LegacyIdentity(unit)
-        with _silent_on_open_link(unit, keep_gateway_error=True):
-            await identity.async_update(notify=False)
+        try:
+            with _silent_on_open_link(unit, keep_gateway_error=True):
+                await identity.async_update(notify=False)
+        except BaseException:
+            unit.set_message_spacing(0.0)
+            raise
         serial = identity.serial_number
         assert serial is not None
         device = cls(unit, serial_number=serial.strip(), timeout=timeout)
@@ -128,6 +140,7 @@ class SofarLegacyInverter(Device):
 
     async def async_update(self) -> UpdateReport:
         """Refresh everything, with the same contract as ``SofarInverter``."""
+        self.modbus_unit.set_message_spacing(MESSAGE_SPACING)
         with _silent_on_open_link(self.modbus_unit, keep_gateway_error=False):
             return await self.async_poll(_READINGS)
 
